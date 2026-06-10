@@ -44,6 +44,12 @@ class ConnectionManager:
             print("未登录断开连接")
 
         user_data = self.active_connections.pop(websocket, None)
+        user_list = manager.get_all_users()
+        await manager.broadcast({
+            "type": "users",
+            "users": user_list,
+            "time": get_time_now()
+        })
         return user_data
 
     def get_user_by_id(self, user_id: str):
@@ -55,7 +61,7 @@ class ConnectionManager:
 
     def get_all_users(self):
         """获取所有在线用户列表"""
-        return [user for user in self.active_connections.values() if user]
+        return [{"id": user["user_id"], "username": user["username"]} for user in self.active_connections.values() if user]
 
     async def broadcast(self, message: dict):
         """广播给所有人"""
@@ -128,6 +134,14 @@ async def websocket_endpoint(websocket:WebSocket):
                         "username":username
                     }
                     manager.active_connections[websocket] = user_data
+                    user_list = manager.get_all_users()
+                    print(user_list)
+                    await manager.broadcast({
+                        "type": "users",
+                        "users": user_list,
+                        "time": get_time_now()
+                    })
+                    
             elif msg_type == "chat":
                 sender_data = manager.active_connections.get(websocket)
                 if not sender_data:
