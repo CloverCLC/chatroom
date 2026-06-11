@@ -2,6 +2,12 @@ from fastapi import FastAPI,WebSocket
 import uuid
 from datetime import datetime,timezone
 
+from pydantic_ai import Agent
+from pydantic_ai.mcp import MCPServerStreamableHTTP
+from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.providers.openai import OpenAIProvider
+from pydantic import BaseModel
+
 
 app = FastAPI()
 
@@ -88,6 +94,19 @@ class ConnectionManager:
         return any([user and user.get("username") == username for user in self.active_connections.values()])
     
 manager = ConnectionManager()
+class Model(BaseModel):
+    provider:str
+    model:list[str]
+
+MODELS = [
+    Model(provider="qwen",model=["qwen3.6-plus","qwen3.6-flash","qwen3.7-plus"]),
+    Model(provider="deepseek",model=["deepseek-v4-flash","deepseek-v4-pro"]),
+    Model(provider="glm",model=["glm-5.1"])
+]
+
+@app.get("/models")
+async def get_models():
+    return {"models": MODELS}
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket:WebSocket):
@@ -189,7 +208,39 @@ async def websocket_endpoint(websocket:WebSocket):
                         await manager.send_to_user(target_ws, private_msg)
                         await manager.send_to_user(websocket, private_msg)
                 elif target == "llm":
-                    pass
+                    MODEL_NAME = data.get("model", "qwen3.6-plus")
+                    content = data.get("content")
+                    DASHSCOPE_API_KEY = data.get("api_key")
+                    qweather_mcp = MCPServerStreamableHTTP('http://120.26.54.176:8000/mcp') 
+                    provider=OpenAIProvider(api_key=DASHSCOPE_API_KEY,base_url="https://dashscope.aliyuncs.com/compatible-mode/v1")
+                    model = OpenAIChatModel(MODEL_NAME,provider=provider)
+                    try:
+                        
+                        agent = Agent(model=model, output_type=str, toolsets=[qweather_mcp])
+                        
+                        async with agent.run_stream(content) as stream:
+                            async for delta_text in stream.stream_text(delta=True):
+                                if delta_text:
+                                    await manager.send_to_user(websocket, {
+                                        "type": "llm.delta",
+                                        "model": MODEL_NAME,
+                                        "content": delta_text,
+                                        "done": False
+                                    })
+
+                        await manager.send_to_user(websocket, {
+                            "type": "llm.done",
+                            "model": MODEL_NAME,
+                            "done": True
+                        })
+
+                    except Exception as e:
+                        await manager.send_to_user(websocket, {
+                            "type": "error",
+                            "code": "LLM_ERROR",
+                            "message": f"大模型调用失败: {str(e)}",
+                            "time": get_time_now()
+                        })
 
 
             elif msg_type == "leave":
