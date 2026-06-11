@@ -8,6 +8,14 @@ from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic import BaseModel
 
+import logging
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)-8s | %(message)s",
+    datefmt="%H:%M:%S"
+)
+logger = logging.getLogger(__name__)
 
 app = FastAPI()
 
@@ -32,7 +40,7 @@ class ConnectionManager:
     async def disconnect(self, websocket: WebSocket):
         """移除连接"""
         data = self.active_connections.get(websocket)
-        print(data)
+        logger.info(f"离开用户信息:{data}")
         if data:
             user_id = data["user_id"]
             username = data["username"]
@@ -47,7 +55,7 @@ class ConnectionManager:
                 "time": get_time_now()
             })
         else:
-            print("未登录断开连接")
+            logger.info("未登录断开连接")
 
         user_data = self.active_connections.pop(websocket, None)
         user_list = manager.get_all_users()
@@ -56,6 +64,7 @@ class ConnectionManager:
             "users": user_list,
             "time": get_time_now()
         })
+        logger.info(f"WebSocket连接更新,当前连接数: {manager.print_status()}")
         return user_data
 
     def get_user_by_id(self, user_id: str):
@@ -112,7 +121,7 @@ async def get_models():
 async def websocket_endpoint(websocket:WebSocket):
     await manager.connect(websocket)
     user_id = generate_uuid_hex()
-    print(manager.print_status())
+    logger.info(f"WebSocket连接建立,当前连接数: {len(manager.active_connections)}")
     
 
     try:
@@ -120,7 +129,7 @@ async def websocket_endpoint(websocket:WebSocket):
             data = await websocket.receive_json()
             msg_type = data.get("type")
 
-            print(data)
+            logger.info(f"用户消息:{data}")
             # await websocket.send_json(data)
             if msg_type == "join":
                 username = data["username"]
@@ -154,7 +163,7 @@ async def websocket_endpoint(websocket:WebSocket):
                     }
                     manager.active_connections[websocket] = user_data
                     user_list = manager.get_all_users()
-                    print(user_list)
+                    logger.info(f"用户列表:{user_list}")
                     await manager.broadcast({
                         "type": "users",
                         "users": user_list,
@@ -249,4 +258,4 @@ async def websocket_endpoint(websocket:WebSocket):
 
     except:
         await manager.disconnect(websocket)
-        print(manager.print_status())
+        
